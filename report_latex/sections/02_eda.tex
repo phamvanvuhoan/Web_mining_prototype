@@ -1,0 +1,163 @@
+\section{Exploratory Data Analysis}
+\label{sec:eda}
+
+Understanding the statistical, structural, temporal, and contextual properties of MovieLens 1M prior to modeling is essential for designing valid evaluation protocols and diagnosing performance bottlenecks across recommendation paradigms. Rather than treating the dataset solely as an undifferentiated sparse rating matrix, this section examines five complementary axes: (1) rating integrity, polarity skew, and predictive alignment across rating levels; (2) long-tail item popularity and user activity concentration; (3) temporal clustering, second-level timestamp ties, and preference recency drift; (4) bipartite graph connectivity, pairwise co-occurrence density, and mini-batch collision risk; and (5) side metadata signal strength, era survivorship bias, and entity profile collisions.
+
+To prevent any future data leakage when quantifying predictive alignment (Subsections~\ref{subsec:eda_rating} and~\ref{subsec:eda_temporal}), all historical statistics and similarity matrices are constructed exclusively from each user's first 90\% chronological interactions (Train+Val), while future targets are evaluated strictly on held-out positive ratings ($r \ge 4$) in the final 10\% chronological Test split.
+
+\subsection{Data Integrity, Rating Distribution, and Polarity Alignment}
+\label{subsec:eda_rating}
+A preliminary audit confirms high structural cleanliness across all three relational tables: \texttt{ratings.dat} contains zero missing values, zero duplicate user--movie entries, and zero orphan user or movie identifiers relative to \texttt{users.dat} and \texttt{movies.dat}. The only discrepancy between the catalog and interaction logs is that \textbf{177 of the 3,883 movies} listed in \texttt{movies.dat} have zero recorded ratings in \texttt{ratings.dat}, leaving \textbf{3,706 active catalog items} observed during evaluation.
+
+On the 1--5 integer rating scale, user feedback exhibits a pronounced positive skew ($\mu = 3.5816$, median $= 4.0$, $\sigma = 1.1171$): ratings of \textbf{1} account for 56,174 entries (5.62\%), \textbf{2} for 107,557 (10.75\%), \textbf{3} for 261,197 (26.11\%), \textbf{4} for 348,971 (34.89\%), and \textbf{5} for 226,310 (22.63\%). Under the standard implicit-feedback binarization threshold of $r \ge 4$, \textbf{57.52\%} (575,281 interactions) are retained as positive signals, whereas relaxing the cutoff to $r \ge 3$ would classify 83.63\% of all ratings as positive. At the user level, out of 6,040 users only 6 possess fewer than five positive ($r \ge 4$) ratings, including 2 users with zero positive ratings overall.
+
+Because discarding ratings below 4 discards 42.48\% of observed feedback---and treats ratings of 4 and 5 identically---we test whether distinct rating tiers carry genuinely different predictive information about future likes. Specifically, we examine the $n = 5{,}455$ users who have at least one historical interaction in each of four rating tiers within their first 90\% chronological history (Train+Val)---Dislike ($r \le 2$), Neutral ($r = 3$), Positive ($r = 4$), and Strong Positive ($r = 5$)---alongside at least one held-out positive item in Test ($r \ge 4$). For each user $u$ and tier $t$, let $\mathcal{H}_{u,t}$ denote the movies rated in tier $t$ and $\mathcal{I}_u^{\text{test},+}$ the user's future Test positives. We measure two leakage-free alignment metrics:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Genre Cosine Alignment:} The cosine similarity between the aggregated multi-hot genre vector of $\mathcal{H}_{u,t}$ and that of $\mathcal{I}_u^{\text{test},+}$, capturing thematic agreement.
+    \item \textbf{Item Co-occurrence Cosine Alignment:} The mean pairwise cosine similarity computed strictly over positive Train+Val interactions ($S^{\text{TV}}$):
+    \[
+    \text{ItemSim}(u, t) = \frac{1}{|\mathcal{H}_{u,t}|\,|\mathcal{I}_u^{\text{test},+}|} \sum_{i \in \mathcal{H}_{u,t}} \sum_{j \in \mathcal{I}_u^{\text{test},+}} S_{ij}^{\text{TV}}.
+    \]
+\end{itemize}
+
+As reported in Table~\ref{tab:eda_polarity} and visualized in Figure~\ref{fig:eda_polarity}, predictive alignment separates cleanly and monotonically across all four tiers. Historical favorites rated $r=5$ exhibit the strongest item-level alignment with future Test likes (\textbf{0.1903}, a \textbf{+14.2\%} gain over $r=4$ at 0.1666), confirming that rating intensity reflects durable core preference. Neutral ratings ($r=3$) still maintain substantial genre affinity (0.6226 vs.\ 0.6718 for $r=4$), indicating topical exposure without strong endorsement, whereas negative ratings ($r \le 2$) drop sharply in both genre (0.5395) and collaborative alignment (0.1178). Taken together, these results show that explicit ratings encode graded polarity rather than a simple binary split.
+
+\begin{table}[tbp]
+\centering
+\small
+\caption{Coverage and predictive alignment of historical rating tiers (Train+Val 90\%) with future positive interactions (Test 10\%, $r \ge 4$) across $n = 5{,}455$ users having all four tiers.}
+\label{tab:eda_polarity}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Historical Rating Tier} & \textbf{Share of Train+Val} & \textbf{Users ($\ge 1$)} & \textbf{Genre Cosine (Test)} & \textbf{Item Co-occ.\ Cosine (Test)} \\
+\midrule
+Dislike ($r \le 2$) & 15.88\% & 95.03\% & 0.5395 & 0.1178 \\
+Neutral ($r = 3$) & 25.92\% & 99.45\% & 0.6226 & 0.1463 \\
+Positive ($r = 4$) & 35.05\% & 99.88\% & \textbf{0.6718} & 0.1666 \\
+Strong Positive ($r = 5$) & 23.14\% & 99.44\% & 0.6685 & \textbf{0.1903} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{eda_fig1_rating_polarity.png}
+    \caption{Rating distribution and predictive alignment of historical rating tiers with future positive preferences ($r \ge 4$).}
+    \label{fig:eda_polarity}
+\end{figure}
+
+\subsection{Long-Tail Popularity Skew and User Activity Imbalance}
+\label{subsec:eda_longtail}
+Like many real-world media catalogs, interactions in MovieLens 1M are distributed highly unevenly across both items and users. On the item side, global interaction volume concentrates heavily in blockbuster releases: the \textbf{top 10\%} most frequently rated titles absorb \textbf{44.38\%} of all one million ratings, and the \textbf{top 20\%} absorb \textbf{65.16\%}. Stratifying the 3,706 rated movies by total rating count shows that \textbf{Head items ($>200$ ratings)} represent 38.32\% of the active catalog yet accumulate \textbf{85.44\%} of all interactions, whereas \textbf{Cold/Tail items ($1$--$10$ ratings)} comprise 12.76\% of rated movies (473 titles) yet receive only \textbf{0.19\%} of interactions.
+
+This popularity concentration sharpens further when restricting attention to positive feedback ($r \ge 4$) in the first 80\% Train split (Figure~\ref{fig:eda_longtail}a). Ordering items from least to most popular yields an empirical Lorenz curve with a \textbf{Gini coefficient of 0.7084} (where 0 denotes perfect equality and 1 denotes maximal concentration) and a 2,633$\times$ gap between the most- and least-liked titles. Specifically, the top 10\% of items capture \textbf{53.84\%} of all positive training interactions, while the entire bottom 50\% of the catalog receives just \textbf{4.76\%}. Importantly, long-tail items remain relevant in evaluation: out of 3,113 unique movies receiving positive ratings in the 10\% Test split, \textbf{510 titles (16.38\%)} have at most 10 historical positive interactions in Train+Val, creating a substantial sparse-history regime where collaborative counts alone offer weak statistical support.
+
+A mirror imbalance appears on the user side. Every user contributes at least 20 ratings overall ($\text{q05}=23$, $\text{q25}=44$, $\text{median}=96$, $\text{q75}=208$, $\text{q95}=556$, $\text{max}=2{,}314$), and 99.92\% of users (6,035 of 6,040) log at least two positive ratings in the 80\% Train split ($\text{mean}=77.8$, $\text{median}=47$, $\text{q10}=13$). Despite this uniform lower bound of 20 total ratings, Figure~\ref{fig:eda_longtail}b highlights a dramatic divergence between user population share and interaction volume share:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Low ($\le 30$ interactions)} and \textbf{Medium ($31$--$100$)} users together represent a \textbf{55.68\% majority} of the user base yet contribute only \textbf{19.94\%} of Train positive ratings (2.77\% and 17.17\%, respectively).
+    \item Conversely, \textbf{Power users ($>300$ interactions)} constitute just \textbf{13.26\%} of users yet generate \textbf{41.24\%} of all positive training interactions (and 50.18\% of total dataset volume), averaging 241.7 Train positives per user compared with 13.0 for Low-activity users (\textbf{18.6$\times$}).
+\end{itemize}
+Consequently, any interaction-weighted analysis or training procedure naturally over-represents heavy reviewers unless user contributions are normalized or evaluated by user segment.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{eda_fig2_longtail_imbalance.png}
+    \caption{Item popularity concentration (Lorenz curve on Train $r \ge 4$) and user activity imbalance between headcount share and interaction share.}
+    \label{fig:eda_longtail}
+\end{figure}
+
+\subsection{Temporal Concentration, Timestamp Ties, and Recency Effects}
+\label{subsec:eda_temporal}
+Temporal inspection reveals two distinct timescales governing MovieLens 1M logs: compressed, burst-style logging sessions at the micro scale, and meaningful taste evolution across each user's overall timeline at the macro scale.
+
+At the calendar level, \textbf{90.46\%} of all ratings (904,757 interactions) were recorded within the year \textbf{2000} (peaking at 290,793 interactions in November 2000), followed by sharp declines in 2001 (6.80\%), 2002 (2.40\%), and 2003 (0.33\%). Because the vast majority of users were active only during a brief window in 2000, a global wall-clock cutoff would push almost all interactions of early participants into training and leave them with zero validation or test data. Evaluating generalization across the full user population therefore requires a per-user chronological partition.
+
+At the fine-grained timestamp level, Figure~\ref{fig:eda_temporal}a exposes severe local ties caused by users rating lists of previously watched films during rapid web sessions. Across all 994,169 consecutive interaction pairs per user, \textbf{53.21\%} (529,046 pairs) carry an identical Unix timestamp ($\Delta t = 0\,\text{s}$), \textbf{88.71\%} occur within 60 seconds, and \textbf{98.15\%} occur within one hour. Because items logged within the same second cannot be strictly ordered by time, their relative sequence in the raw file depends on external tie-breaking (such as \texttt{movieId} or catalog browsing order). Any chronological train/validation/test split must therefore treat identical-timestamp groups as atomic blocks so that movies rated simultaneously never leak across evaluation boundaries, and temporal weighting schemes should remain invariant to arbitrary tie order.
+
+Despite second-level burst logging, macro-level order remains highly informative. Consecutive interactions by the same user share at least one genre \textbf{73.11\%} of the time---nearly double the \textbf{39.00\%} expected under random item pairing---indicating strong short-term topical clustering. To quantify long-range taste drift without test leakage, we examine the $n = 5{,}683$ users who have at least 10 positive ratings in Train+Val (90\%) and at least one positive rating in Test (10\%). Dividing each user's chronologically ordered Train+Val positives into five equal quintiles---from $Q_1$ (oldest 20\%) to $Q_5$ (most recent 20\%)---uncovers a clear recency gradient (Table~\ref{tab:eda_recency} and Figure~\ref{fig:eda_temporal}b). Genre cosine similarity with future Test likes rises sharply from 0.5883 in $Q_1$ (and 0.5720 in $Q_2$) to \textbf{0.6708} in $Q_5$, while item co-occurrence similarity reaches its peak at \textbf{0.1813}. Simultaneously, the mean absolute release-year gap between historical films and Test favorites shrinks monotonically from \textbf{8.90 years} ($Q_1$) down to \textbf{6.50 years} ($Q_5$). Thus, even when micro-level order contains timestamp ties, a user's recent history reflects both evolving era preferences and tighter topical alignment with near-future choices.
+
+\begin{table}[tbp]
+\centering
+\small
+\caption{Alignment between chronological quintiles of Train+Val positive history ($Q_1$ oldest to $Q_5$ most recent) and future Test positives ($r \ge 4$) across $n = 5{,}683$ users.}
+\label{tab:eda_recency}
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Chronological Quintile} & \textbf{Genre Cosine (Test)} & \textbf{Item Cosine (Test)} & \textbf{Mean Year Gap} \\
+\midrule
+$Q_1$ (Oldest 20\%) & 0.5883 & 0.1767 & 8.90 years \\
+$Q_2$ (20--40\%) & 0.5720 & 0.1766 & 8.48 years \\
+$Q_3$ (40--60\%) & 0.5826 & 0.1763 & 8.01 years \\
+$Q_4$ (60--80\%) & 0.6027 & 0.1774 & 7.58 years \\
+$Q_5$ (Most Recent 20\%) & \textbf{0.6708} & \textbf{0.1813} & \textbf{6.50 years} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{eda_fig3_temporal_recency.png}
+    \caption{Inter-interaction time intervals showing second-level batch ties and chronological recency alignment ($Q_1 \to Q_5$) with future likes.}
+    \label{fig:eda_temporal}
+\end{figure}
+
+\subsection{Bipartite Connectivity, Co-occurrence Density, and Batch Sampling Collisions}
+\label{subsec:eda_coocc}
+With a global density of 4.4684\%, the MovieLens 1M bipartite interaction graph is unusually cohesive compared with web-scale interaction logs. Across all 6,040 users and 3,706 rated movies, the graph forms a \textbf{single connected component} of 9,746 nodes and 1,000,209 edges with zero isolated subgraphs. User degree averages 165.60 interactions (median 96.0) and item degree averages 269.89 (median 123.5). As shown in Figure~\ref{fig:eda_coocc}a, out of all $\binom{3706}{2} = 6{,}865{,}365$ unordered movie pairs, \textbf{82.37\%} are co-rated by at least one user ($C_{ij} \ge 1$), \textbf{43.07\%} satisfy $C_{ij} \ge 10$, \textbf{15.29\%} satisfy $C_{ij} \ge 50$, and \textbf{7.18\%} exceed $C_{ij} \ge 100$. Likewise, \textbf{95.80\%} of all user pairs share at least one commonly rated film (averaging 23.33 shared films overall, median 11.0), giving rise to rich global neighborhood overlap.
+
+However, this high interaction density combined with skewed item popularity creates a subtle hazard when positive pairs are randomly grouped into mini-batches. Let $q_i = n_i^+ / N_{\text{train}}^+$ denote the empirical probability of drawing item $i$ when sampling a positive interaction uniformly from Train ($r \ge 4$), and let $p_u = \sum_{j \in \mathcal{I}_u^+} q_j$ represent user $u$'s total positive probability mass. If a batch of size $B$ draws $B-1$ independent positive pairs as negatives, the expected number of true positive items belonging to query user $u$ that collide inside the batch and the probability of experiencing at least one such false-negative collision are given by
+\begin{equation}
+\mathbb{E}\!\big[\text{Coll}(u, B)\big] = (B - 1)\,p_u, \qquad P(\text{Coll}(u, B) \ge 1) = 1 - (1 - p_u)^{B - 1}.
+\end{equation}
+Averaging these exact quantities across all positive Train interactions reveals severe contamination (Figure~\ref{fig:eda_coocc}b): even at a modest batch size of $B = 128$, queries encounter \textbf{23.94} colliding true positives on average (affecting 99.54\% of queries), climbing to \textbf{48.08} at $B = 256$ (99.91\%), \textbf{96.35} at $B = 512$ (99.98\%), \textbf{192.88} at $B = 1024$ (100.00\%), and \textbf{385.95} at $B = 2048$ (100.00\%). Treating all other batch entries as negatives without explicit masking or full-catalog normalization therefore penalizes genuinely liked items on nearly every training step.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{eda_fig4_cooccurrence_density.png}
+    \caption{Item-pair co-occurrence density across thresholds and expected true-positive collision counts in randomly sampled mini-batches.}
+    \label{fig:eda_coocc}
+\end{figure}
+
+\subsection{Side Metadata Signals, Era Bias, and Profile Collision}
+\label{subsec:eda_metadata}
+Beyond the interaction matrix itself, MovieLens 1M supplies descriptive attributes for both movies (\texttt{movies.dat}) and users (\texttt{users.dat}). Movies are tagged across 18 genres (mean 1.65 genres per title), with \textit{Comedy} (356,580 ratings) and \textit{Drama} (354,529) accounting for the highest volume, whereas niche genres such as \textit{Film-Noir} (4.075) and \textit{Documentary} (3.933) receive the highest average scores and \textit{Horror} the lowest (3.215). At the user level, consumption is fairly eclectic, averaging 15.54 distinct genres watched per user (genre entropy $= 3.271$ bits). Release years parsed from titles cover 100\% of the 3,883 catalog items (1919--2000), including all 177 unrated movies. Aggregating ratings by release decade highlights a pronounced \textbf{survivorship bias} (Figure~\ref{fig:eda_metadata}c): although 1990s titles dominate both the catalog (58.79\%) and ratings (53.25\%), classic pre-1950 films achieve a mean rating of \textbf{4.038} (74.61\% positive) compared with \textbf{3.467} for 1990s releases and \textbf{3.373} for year-2000 films, because older titles preserved in the catalog tend to be canonical classics whereas contemporary releases include average or poorly received films.
+
+To systematically separate informative user attributes from noise, we evaluate \textbf{Cramér's $V$}, defined as $V = \sqrt{\chi^2 / (N(\min(r,c)-1))}$ on positive interactions ($r \ge 4$), measuring categorical association strength with movie genres and release decades (Figure~\ref{fig:eda_metadata}a):
+\begin{itemize}[leftmargin=1.5em]
+    \item \texttt{gender} (71.71\% male, 28.29\% female) exhibits the strongest genre association ($V = 0.1284$): female viewers display higher relative affinity for \textit{Romance} (1.44$\times$) and \textit{Musical} (1.43$\times$), whereas male viewers lean toward \textit{Western} (1.12$\times$), \textit{Sci-Fi} (1.10$\times$), and \textit{Action} (1.09$\times$).
+    \item \texttt{age} (7 brackets) shows the strongest link to release decade ($V = 0.0795$), alongside a monotonic rise in overall positive rate from 54.92\% (ages 18--24) to 64.63\% (56+). Examining the \textbf{Relative Lift} $\text{Lift}(d \mid a) = P(d \mid a)/P(d)$ across age--decade pairs (Figure~\ref{fig:eda_metadata}b) reveals sharp generational tastes: younger viewers ($<18$) achieve a 1.89$\times$ lift on year-2000 films, whereas viewers aged 56+ reach a 2.18$\times$ lift on 1950s classics.
+    \item \texttt{occupation} (21 categories) carries a modest, usable signal ($V = 0.0290$ with genre; $V = 0.0513$ with release decade).
+    \item \texttt{zip} is noisy and over-fragmented: 2,293 of 3,439 unique codes (\textbf{66.68\%}) belong to only a single user, 81 entries violate 5-digit formatting, and even the coarse leading digit \texttt{zip1} yields near-zero association ($V = 0.0183$ with genre; $V = 0.0108$ with decade).
+\end{itemize}
+
+Crucially, however, even after retaining informative demographics and item content, static metadata alone cannot disambiguate individual entities (Figure~\ref{fig:eda_metadata}d). Grouping all 6,040 users by \texttt{(gender, age, occupation)} produces just 241 distinct demographic combinations: \textbf{93.26\%} of users fall into collision clusters containing $\ge 10$ identical profiles (reaching 371 users in the largest cluster), while only 0.45\% possess a unique tuple. Likewise, across the 3,706 rated movies, \textbf{71.34\%} share an identical \texttt{(genres, release year)} profile with at least one other title (36.24\% in clusters of $\ge 10$, maximum 78). Static attributes therefore provide useful contextual priors---especially when interaction counts are scarce---but must be paired with interaction histories or item identifiers for individualized taste resolution.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{eda_fig5_metadata_collision.png}
+    \caption{Demographic signal ranking (Cramér's $V$), age--decade relative lift, era survivorship bias, and profile collision rates.}
+    \label{fig:eda_metadata}
+\end{figure}
+
+\subsection{Summary of Key Data Characteristics}
+Table~\ref{tab:eda_summary} synthesizes the empirical data characteristics uncovered across Sections~\ref{subsec:eda_rating}--\ref{subsec:eda_metadata}.
+
+\begin{table}[tbp]
+\centering
+\caption{Summary of empirical MovieLens 1M data characteristics.}
+\label{tab:eda_summary}
+\begin{tabularx}{\linewidth}{@{}L{3.8cm}Y@{}}
+\toprule
+\textbf{Data Dimension} & \textbf{Key Empirical Findings} \\
+\midrule
+Rating Polarity & 57.52\% positive ($r \ge 4$); $r=5$ aligns +14.2\% better with future likes than $r=4$; $r=3$ retains moderate topical signal while $r \le 2$ diverges cleanly. \\
+Long-Tail \& Activity Skew & Item Gini $= 0.7084$; 16.38\% of unique Test positive items have $\le 10$ historical positives; 13.26\% Power users generate 41.24\% of Train positives vs.\ 19.94\% from 55.68\% Low+Med users. \\
+Temporal \& Recency & 90.46\% of ratings occur in 2000; 53.21\% of consecutive pairs are timestamp ties ($\Delta t = 0\,\text{s}$); most recent quintile $Q_5$ shows sharp gains in genre cosine (0.6708) and narrower year gap (6.50\,yr). \\
+Connectivity \& Collisions & Single connected component (9,746 nodes); 82.37\% item-pair co-occurrence; random positive batches suffer 23.9--386.0 collisions per query ($B=128$--$2048$). \\
+Metadata \& Profile Collision & \texttt{gender} ($V=0.1284$) and \texttt{age} ($V=0.0795$) carry clear priors, whereas \texttt{zip} is noisy (66.68\% singleton); 93.26\% of users and 71.34\% of rated items collide under metadata-only profiles. \\
+\bottomrule
+\end{tabularx}
+\end{table}

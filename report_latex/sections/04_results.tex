@@ -1,0 +1,223 @@
+\section{Experimental Results and Model Comparison}
+\label{sec:results}
+
+\subsection{Experimental Protocol and Evaluation Metrics}
+\label{subsec:protocol_metrics}
+
+\subsubsection{Unified Leakage-Free Evaluation Protocol}
+All four methods are evaluated under a strict, identical pipeline:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Timestamp-Tie-Aware Per-User 80/10/10 Temporal Split:} Each user's interactions are sorted by \texttt{(timestamp, movieId)} and partitioned chronologically into \textbf{Train (80\%, 798,166 interactions)}, \textbf{Validation (10\%, 100,604 interactions)}, and \textbf{Test (10\%, 101,439 interactions)}. Interactions sharing identical second-level timestamps are grouped into atomic blocks and never split across boundaries.
+    \item \textbf{Validation, Refitting, and Masking:} Hyperparameters and early-stopping checkpoints (\textit{best epoch}) are selected on Validation via \texttt{Val NDCG@20} after training on Train (80\%). Final models are trained on \textbf{Train+Val (90\%, 898,770 interactions)} and evaluated on the 5,782 Test users who possess at least one positive ($r \ge 4$) Test item. All previously seen items in Train+Val (for Test evaluation) or Train (for Validation) are masked ($s(u,i) \leftarrow -\infty$) prior to Top-$K$ ranking.
+\end{itemize}
+
+\subsubsection{Evaluation Metric Definitions}
+Let $\mathcal{U}_{\text{eval}}$ denote the set of evaluation users with $|\mathcal{I}_u^{\text{gt}}| \ge 1$ future positive ($r \ge 4$) items, and let $\hat{\mathcal{R}}_K(u) = (i_1, i_2, \dots, i_K)$ denote the ordered Top-$K$ list predicted for user $u$ after seen-item masking. Define the binary relevance indicator at rank $r \in \{1,\dots,K\}$ as $\text{rel}_{u,r} = \mathbb{I}(i_r \in \mathcal{I}_u^{\text{gt}})$. Seven ranking and beyond-accuracy metrics are reported:
+
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Recall@$K$ ($K \in \{10, 20\}$):} Measures the fraction of a user's held-out positive items successfully retrieved within the Top-$K$ recommendations, averaged uniformly across evaluation users:
+    \begin{equation}
+    \text{Recall}@K = \frac{1}{|\mathcal{U}_{\text{eval}}|} \sum_{u \in \mathcal{U}_{\text{eval}}} \frac{|\hat{\mathcal{R}}_K(u) \cap \mathcal{I}_u^{\text{gt}}|}{|\mathcal{I}_u^{\text{gt}}|}.
+    \end{equation}
+    Recall@$K$ is order-insensitive within the top-$K$ cutoff and directly captures candidate retrieval completeness.
+
+    \item \textbf{NDCG@$K$ ($K \in \{10, 20\}$, and Val NDCG@20):} Normalized Discounted Cumulative Gain measures position-aware ranking quality by discounting hits logarithmically at lower ranks and normalizing against the ideal ranking:
+    \begin{align}
+    \text{DCG}_u@K &= \sum_{r=1}^{K} \frac{\text{rel}_{u,r}}{\log_2(r + 1)}, \qquad
+    \text{IDCG}_u@K = \sum_{r=1}^{\min(|\mathcal{I}_u^{\text{gt}}|, K)} \frac{1}{\log_2(r + 1)}, \\
+    \text{NDCG}@K &= \frac{1}{|\mathcal{U}_{\text{eval}}|} \sum_{u \in \mathcal{U}_{\text{eval}}} \frac{\text{DCG}_u@K}{\text{IDCG}_u@K}.
+    \end{align}
+    \texttt{Val NDCG@20} applies the identical formula on the Validation split (80\% $\to$ 10\%) for model selection.
+
+    \item \textbf{MAP@10 (Mean Average Precision at 10):} Computes the mean precision at every relevant rank position within the top 10, normalized by the maximum achievable relevant items up to cutoff 10:
+    \begin{equation}
+    \text{AP}_u@10 = \frac{1}{\min(|\mathcal{I}_u^{\text{gt}}|, 10)} \sum_{r=1}^{10} \text{rel}_{u,r} \cdot \left(\frac{1}{r}\sum_{j=1}^{r} \text{rel}_{u,j}\right), \qquad
+    \text{MAP}@10 = \frac{1}{|\mathcal{U}_{\text{eval}}|} \sum_{u \in \mathcal{U}_{\text{eval}}} \text{AP}_u@10.
+    \end{equation}
+    Compared with NDCG@10, MAP@10 penalizes relevant-item gaps near the very top ranks more strictly.
+
+    \item \textbf{Coverage@10 (Catalog Coverage at 10):} Quantifies the fraction of all $|\mathcal{I}| = 3{,}706$ rated catalog items recommended to at least one evaluation user within their Top-10 list:
+    \begin{equation}
+    \text{Coverage}@10 = \frac{\left|\bigcup_{u \in \mathcal{U}_{\text{eval}}} \hat{\mathcal{R}}_{10}(u)\right|}{|\mathcal{I}|}.
+    \end{equation}
+    Higher Coverage@10 indicates broader catalog utilization rather than collapsing onto a narrow set of popular hits.
+
+    \item \textbf{TailRec@10 (Long-Tail Recall at 10):} Evaluates retrieval accuracy specifically on non-popular tail items $\mathcal{I}_{\text{tail}} = \{i \in \mathcal{I} : \text{pop}_{\text{all}}(i) \le 50\}$, where $\text{pop}_{\text{all}}(i)$ is the total interaction count of movie $i$ in the reference training history (Train+Val for Test). Averaged over the subset $\mathcal{U}_{\text{tail}} = \{u \in \mathcal{U}_{\text{eval}} : |\mathcal{I}_u^{\text{gt}} \cap \mathcal{I}_{\text{tail}}| \ge 1\}$:
+    \begin{equation}
+    \text{TailRec}@10 = \frac{1}{|\mathcal{U}_{\text{tail}}|} \sum_{u \in \mathcal{U}_{\text{tail}}} \frac{|\hat{\mathcal{R}}_{10}(u) \cap (\mathcal{I}_u^{\text{gt}} \cap \mathcal{I}_{\text{tail}})|}{|\mathcal{I}_u^{\text{gt}} \cap \mathcal{I}_{\text{tail}}|}.
+    \end{equation}
+
+    \item \textbf{AvgPop@10 (Average Recommendation Popularity at 10):} Measures popularity bias as the mean historical interaction count $\text{pop}_{\text{all}}(i)$ of items appearing in each user's Top-10 list:
+    \begin{equation}
+    \text{AvgPop}@10 = \frac{1}{|\mathcal{U}_{\text{eval}}|} \sum_{u \in \mathcal{U}_{\text{eval}}} \left(\frac{1}{10} \sum_{i \in \hat{\mathcal{R}}_{10}(u)} \text{pop}_{\text{all}}(i)\right).
+    \end{equation}
+    Lower AvgPop@10 indicates less popularity bias toward blockbuster titles (when interpreted alongside accuracy).
+
+    \item \textbf{Stratified Segment Metrics (Item Popularity \& User Activity):} To expose performance trade-offs hidden by global averages, we partition Test positive items by their Train+Val positive ($r \ge 4$) count into \textit{Cold/Tail} ($0$--$10$), \textit{Niche} ($11$--$50$), \textit{Mid} ($51$--$200$), and \textit{Head} ($>200$), computing per-bucket Recall@20 and NDCG@20 across users holding $\ge 1$ Test positive in that bucket. Analogously, users are partitioned by total Train+Val interactions into \textit{Low} ($\le 30$), \textit{Med} ($31$--$100$), \textit{High} ($101$--$300$), and \textit{Power} ($>300$) segments to report group-wise Test NDCG@20.
+\end{enumerate}
+
+\FloatBarrier
+\subsection{Overall Test Performance Comparison}
+Table~\ref{tab:overall_comparison} summarizes the overall ranking accuracy, catalog diversity, popularity bias, and runtime across all four peer methods on the unified Test split.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.28}
+\caption{Overall Test performance comparison across the four recommendation paradigms on MovieLens 1M (80/10/10 tie-aware temporal split). Higher is better for all accuracy/coverage metrics; lower AvgPop@10 reflects lower popularity bias.}
+\label{tab:overall_comparison}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+\textbf{Model} & \shortstack{\textbf{Val}\\\textbf{NDCG@20}} & \shortstack{\textbf{Test}\\\textbf{NDCG@10}} & \shortstack{\textbf{Test}\\\textbf{NDCG@20}} & \textbf{Recall@10} & \textbf{Recall@20} & \textbf{MAP@10} & \textbf{Cov.@10} & \textbf{TailRec@10} & \textbf{AvgPop@10} & \textbf{Time (s)} \\
+\midrule
+EASE & & & & & & & & & & \\
+LightGCN & & & & & & & & & & \\
+SASRec & & & & & & & & & & \\
+HAR-TT (Mean $\pm$ Std, 3 seeds) & & & & & & & & & & \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\FloatBarrier
+\subsection{Stratified Performance by Item Popularity and User Activity}
+Tables~\ref{tab:item_segments} and~\ref{tab:user_segments} detail how each model performs across item-frequency buckets and user-activity segments.
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\caption{Item-segment Test Recall@20 and NDCG@20 stratified by historical positive count ($r \ge 4$) in Train+Val (90\%).}
+\label{tab:item_segments}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \multicolumn{2}{c}{\textbf{Cold/Tail (0--10)}} & \multicolumn{2}{c}{\textbf{Niche (11--50)}} & \multicolumn{2}{c}{\textbf{Mid (51--200)}} & \multicolumn{2}{c}{\textbf{Head ($>$200)}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+ & Recall@20 & NDCG@20 & Recall@20 & NDCG@20 & Recall@20 & NDCG@20 & Recall@20 & NDCG@20 \\
+\midrule
+EASE & & & & & & & & \\
+LightGCN & & & & & & & & \\
+SASRec & & & & & & & & \\
+HAR-TT (Mean $\pm$ Std) & & & & & & & & \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\caption{User-segment Test NDCG@20 stratified by total interaction count in Train+Val (90\%).}
+\label{tab:user_segments}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Low ($\le 30$)} & \textbf{Med ($31$--$100$)} & \textbf{High ($101$--$300$)} & \textbf{Power ($>300$)} \\
+\midrule
+EASE & & & & \\
+LightGCN & & & & \\
+SASRec & & & & \\
+HAR-TT (Mean $\pm$ Std) & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\subsection{Architectural Progression, Ablation Study, and Multi-Seed Stability of HAR-TT}
+Tables~\ref{tab:hartt_ablation} and~\ref{tab:hartt_seeds} isolate the empirical impact of each architectural design decision and verify cross-seed reproducibility for HAR-TT.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.24}
+\caption{Architectural progression from vanilla Two-Tower to HAR-TT and ablation variants on MovieLens 1M.}
+\label{tab:hartt_ablation}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Variant} & \textbf{Val NDCG@20} & \textbf{NDCG@10} & \textbf{NDCG@20} & \textbf{Recall@20} & \textbf{Coverage@10} & \textbf{AvgPop@10} & \textbf{Best Ep.} \\
+\midrule
+TT-0: Vanilla Two-Tower (In-Batch Raw) & & & & & & & \\
+TT-1: + LogQ + FN-Masking + Cosine-$\tau$ & & & & & & & \\
+TT-2: + Full-Catalog FN-Masking Softmax & & & & & & & \\
+TT-3: Pairwise + LOO History + Dislike Margin & & & & & & & \\
+\midrule
+Base-1: User-Centric Masked Denoising & & & & & & & \\
+Base-2: + Hybrid Item Bias $b_i$ & & & & & & & \\
+Base-3: + Multi-Rating ($r=1\text{--}5$) \& Recency & & & & & & & \\
+HAR-TT (Full): + Side Metadata \& Residual Fusion & & & & & & & \\
+\midrule
+Ablation A: HAR-TT ($-\text{Side Features}$) & & & & & & & \\
+Ablation B: HAR-TT ($-\text{Multi-Rating} -\text{Recency}$) & & & & & & & \\
+Ablation C: HAR-TT ($-\text{Item Bias}$) & & & & & & & \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.24}
+\caption{Reproducibility of HAR-TT across three random seeds (42, 123, 2024).}
+\label{tab:hartt_seeds}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Seed} & \textbf{Best Ep.} & \textbf{Val NDCG@20} & \textbf{NDCG@10} & \textbf{NDCG@20} & \textbf{Recall@10} & \textbf{Recall@20} & \textbf{Coverage@10} & \textbf{AvgPop@10} \\
+\midrule
+Seed 42 & & & & & & & & \\
+Seed 123 & & & & & & & & \\
+Seed 2024 & & & & & & & & \\
+\midrule
+\textbf{Mean $\pm$ Std} & & & & & & & & \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \fbox{\parbox{0.92\linewidth}{\centering\vspace{1.2em}\todo{Insert comparative visualization across all four methods: overall NDCG@10/20, Accuracy vs.\ Coverage/AvgPop trade-off, and stratified segment Recall@20.}\vspace{1.2em}}}
+    \caption{Placeholder for comparative visual summary across EASE, LightGCN, SASRec, and HAR-TT.}
+    \label{fig:model_comparison}
+\end{figure}
+
+\FloatBarrier
+\subsection{Comparative Analysis: Strengths, Weaknesses, and Best-Fit Regimes}
+Table~\ref{tab:swot_matrix} provides a structured qualitative synthesis to be finalized alongside the populated numerical results.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Comparative synthesis of strengths, weaknesses, and operational suitability across the four methods.}
+\label{tab:swot_matrix}
+\begin{tabularx}{\linewidth}{@{}L{2.3cm}YYYY@{}}
+\toprule
+\textbf{Method} & \textbf{Key Strengths} & \textbf{Key Weaknesses} & \textbf{Strongest Segments} & \textbf{Cold-Start \& Scalability} \\
+\midrule
+\textbf{EASE} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Closed-form $|\mathcal{I}|\times|\mathcal{I}|$; no metadata} \\
+\addlinespace[4pt]
+\textbf{LightGCN} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Graph propagation; full-graph cost} \\
+\addlinespace[4pt]
+\textbf{SASRec} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Sequential context; sensitive to $\Delta t=0$ ties} \\
+\addlinespace[4pt]
+\textbf{\mbox{HAR-TT}} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Fill after table completion} & \todo{Metadata generalization; $O(1)$ ANN retrieval} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{EASE}
+\todo{Discuss strengths (full-rank item co-occurrence fit, fast closed-form training) and weaknesses (head concentration, low catalog coverage, lack of side-feature support, quadratic item memory) based on Tables~\ref{tab:overall_comparison}--\ref{tab:user_segments}.}
+
+\subsubsection{LightGCN}
+\todo{Discuss strengths (multi-hop collaborative propagation over the single connected bipartite graph) and weaknesses (training cost, popularity bias amplification, transductive ID limitation) based on Tables~\ref{tab:overall_comparison}--\ref{tab:user_segments}.}
+
+\subsubsection{SASRec}
+\todo{Discuss strengths (recency-aware sequential attention) and weaknesses (degradation from 53.21\% second-level timestamp ties in MovieLens 1M, omission of non-sequential metadata) based on Tables~\ref{tab:overall_comparison}--\ref{tab:user_segments}.}
+
+\subsubsection{HAR-TT}
+\todo{Discuss strengths (user-centric masked denoising, multi-rating polarity + recency alignment, hybrid metadata lifting Tail/Niche/Mid items and Low/Med users, catalog coverage, ANN scalability) and weaknesses (top-rank precision trade-off on Power users vs.\ full-rank CF) based on Tables~\ref{tab:overall_comparison}--\ref{tab:hartt_seeds}.}

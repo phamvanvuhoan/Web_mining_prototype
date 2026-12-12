@@ -1,0 +1,143 @@
+\section{Methodology}
+\label{sec:methods}
+
+This section outlines the four peer Top-$K$ recommendation methods evaluated in this study: \textbf{EASE}, \textbf{LightGCN}, \textbf{SASRec}, and \textbf{HAR-TT}.
+
+\subsection{EASE (Embarrassingly Shallow Autoencoders)}
+\label{subsec:ease}
+\todo{Contributor responsible for EASE: fill in model details, hyperparameter selection, and implementation notes here.}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Core Formulation:} EASE~\cite{steck2019ease} learns a linear item--item weight matrix $B \in \mathbb{R}^{|\mathcal{I}|\times|\mathcal{I}|}$ directly from the binary positive user--item interaction matrix $R \in \{0,1\}^{|\mathcal{U}|\times|\mathcal{I}|}$ subject to a zero-diagonal constraint ($\operatorname{diag}(B) = 0$) to prevent trivial identity reconstruction:
+    \begin{equation}
+    \min_{B} \|R - RB\|_F^2 + \lambda \|B\|_F^2 \quad \text{s.t. } \operatorname{diag}(B) = 0 \implies \hat{B}_{ij} = \begin{cases} 0 & i = j, \\ -\dfrac{P_{ij}}{P_{jj}} & i \ne j, \end{cases}
+    \end{equation}
+    where $P = (R^\top R + \lambda I)^{-1}$ and user scores are computed via $s(u) = R_u \hat{B}$.
+    \item \textbf{Configuration on MovieLens 1M:} \todo{Specify tuned $L_2$ regularization $\lambda$, positive threshold construction of $R$, and seen-item masking during inference.}
+\end{itemize}
+
+\subsection{LightGCN (Light Graph Convolution Network)}
+\label{subsec:lightgcn}
+\todo{Contributor responsible for LightGCN: fill in graph construction, optimization, and hyperparameter details here.}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Bipartite Message Passing:} LightGCN~\cite{he2020lightgcn} constructs a bipartite graph $\mathcal{G} = (\mathcal{U} \cup \mathcal{I}, \mathcal{E})$ from positive interactions and removes feature transformations and nonlinear activations, retaining symmetric neighborhood aggregation across $K$ layers:
+    \begin{equation}
+    e_u^{(k+1)} = \sum_{i \in \mathcal{N}_u} \frac{1}{\sqrt{|\mathcal{N}_u||\mathcal{N}_i|}} e_i^{(k)}, \qquad e_i^{(k+1)} = \sum_{u \in \mathcal{N}_i} \frac{1}{\sqrt{|\mathcal{N}_i||\mathcal{N}_u|}} e_u^{(k)}, \qquad e_u = \sum_{k=0}^K \alpha_k e_u^{(k)}.
+    \end{equation}
+    \item \textbf{Training Objective and Configuration:} \todo{Specify embedding dimension, number of propagation layers $K$, BPR loss and negative-sampling setup, learning rate, and $L_2$ weight decay.}
+\end{itemize}
+
+\subsection{SASRec (Self-Attentive Sequential Recommendation)}
+\label{subsec:sasrec}
+\todo{Contributor responsible for SASRec: fill in sequence preprocessing, transformer configuration, and loss details here.}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Causal Self-Attention Over Sequences:} SASRec~\cite{kang2018sasrec} orders each user's historical interactions chronologically as $S^u = (i_1, i_2, \dots, i_L)$, combines item embeddings with learnable positional encodings, and applies stacked masked multi-head self-attention blocks to predict next-item relevance.
+    \item \textbf{Sequence Construction and Configuration:} \todo{Specify maximum sequence length $L$, number of self-attention layers/heads, dropout rate, loss function, and treatment of same-timestamp ties in MovieLens 1M.}
+\end{itemize}
+
+\subsection{HAR-TT (History-Aware Residual Hybrid Two-Tower)}
+\label{subsec:hartt}
+
+\subsubsection{Two-Tower Paradigm and Design Motivation}
+A \textbf{Two-Tower} (dual-encoder) recommender decouples user modeling and item modeling into two separate neural networks: a \textbf{User Tower} $f_U$ that maps a user's state into a compact embedding $u_{\text{vec}} \in \mathbb{R}^d$, and an \textbf{Item Tower} $f_I$ that maps each catalog item $i \in \mathcal{I}$ into an embedding $v_i \in \mathbb{R}^d$ (optionally paired with a scalar item bias $b_i \in \mathbb{R}$). User--item relevance is scored solely through a final bilinear or inner-product interaction, $s(u, i) = u_{\text{vec}}^\top v_i + b_i$. Because item vectors do not depend on the target user, all item representations $\{(v_i, b_i)\}_{i \in \mathcal{I}}$ can be precomputed and indexed once, enabling sub-linear Top-$K$ candidate retrieval via Maximum Inner-Product Search (MIPS).
+
+Standard two-tower formulations~\cite{yi2019sampling} typically concatenate entity ID embeddings with static metadata and optimize a pairwise in-batch softmax loss over positive $(u, i)$ pairs. However, four structural properties of MovieLens 1M identified in Section~\ref{sec:eda} cause severe degradation under that conventional design:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Severe Static Metadata Collisions:} Using static attributes alone maps 93.26\% of users and 71.34\% of rated movies into ambiguous clusters sharing identical attribute tuples, limiting personalization if interaction history is not encoded richly.
+    \item \textbf{Discarded Rating Polarity and Temporal Drift:} Binarizing feedback into $r \ge 4$ ignores 42.5\% of explicit ratings ($r \le 3$) and loses the stronger predictive alignment observed for $r=5$ and recent ($Q_5$) interactions.
+    \item \textbf{Activity Skew and Pairwise Gradient Dominance:} Pairwise $(u, i)$ training allocates 41.24\% of gradient updates to the 13.26\% Power users while starving Low-activity users (2.82\% of updates).
+    \item \textbf{In-Batch False-Negative Collisions:} Random positive mini-batches of size $B \in [256, 1024]$ contain 48--193 other liked items per user query, inadvertently penalizing true positives as negatives.
+\end{itemize}
+
+\textbf{HAR-TT} (\textbf{History-Aware Residual Hybrid Two-Tower}) resolves these bottlenecks while strictly preserving the decoupled dual-encoder inference structure. Concretely, ``\textit{History-Aware}'' refers to encoding chronologically weighted positive, neutral, and dislike interaction channels rather than a user-ID lookup table; ``\textit{Residual}'' refers to identity-preserving skip connections that anchor collaborative projections while fusing side metadata; and ``\textit{Hybrid}'' combines collaborative item IDs with genre, release-year, and era features alongside a user-centric masked denoising objective.
+
+\subsubsection{Inductive User Tower}
+Rather than assigning a transductive lookup embedding per user ID, the User Tower constructs a user representation directly from each user's historical interaction record and filtered demographic profile. Let user $u$'s training interactions be ordered chronologically, with $N_u$ total training entries.
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Tie-Invariant Chronological Recency Weighting:} Because 53.21\% of consecutive ratings share identical second-level timestamps, sorting ties arbitrarily would inject noise into recency weights. For each training interaction $(u, j)$ at zero-based chronological index $p_{uj} \in \{0,\dots,N_u-1\}$, HAR-TT computes its tie-averaged position $\text{rank}_{uj}$ as the arithmetic mean of indices sharing the same timestamp $t_{uj}^{\text{raw}}$:
+    \begin{equation}
+    t_{uj} = \frac{\text{rank}_{uj}}{\max(N_u - 1,\, 1)} \in [0, 1], \qquad a_{uj} = \exp\!\big(-\gamma (1 - t_{uj})\big),
+    \end{equation}
+    with decay constant $\gamma = 1.5$. Thus, the oldest interaction receives weight $e^{-1.5} \approx 0.223$, the most recent interaction receives weight $1.0$, and any tied items receive identical weights.
+
+    \item \textbf{Multi-Rating History Channels and Normalization:} To preserve preference intensity and negative feedback, user $u$'s training interactions are partitioned into three sparse vectors $x_u^{\text{pos}}, x_u^{\text{neu}}, x_u^{\text{dis}} \in \mathbb{R}^{|\mathcal{I}|}$:
+    \begin{equation}
+    x_{uj}^{\text{pos}} = \begin{cases} 1.2\, a_{uj} & r_{uj} = 5, \\ 1.0\, a_{uj} & r_{uj} = 4, \\ 0 & \text{otherwise}, \end{cases}
+    \qquad
+    x_{uj}^{\text{neu}} = a_{uj}\,\mathbb{I}(r_{uj} = 3),
+    \qquad
+    x_{uj}^{\text{dis}} = a_{uj}\,\mathbb{I}(r_{uj} \le 2).
+    \end{equation}
+    For rare users with zero positive training ratings, $x_u^{\text{pos}}$ falls back to uniform $1.0$ weights over all available training interactions. During training only, independent element-wise Bernoulli input dropout ($p_{\text{drop}} = 0.5$) masks half of the nonzero entries in each channel ($x_u^{(c)} \leftarrow x_u^{(c)} \odot m_u^{(c)}$). Each channel is then row-wise $L_2$-normalized:
+    \begin{equation}
+    \tilde{x}_u^{(c)} = \frac{x_u^{(c)}}{\|x_u^{(c)}\|_2 + \epsilon}, \qquad c \in \{\text{pos}, \text{neu}, \text{dis}\}.
+    \end{equation}
+    This normalization places Low-activity users ($<30$ ratings) and Power users ($>300$ ratings) on a uniform vector norm before entering linear layers.
+
+    \item \textbf{Collaborative Projections, Dynamic Genre Affinity, and Residual Fusion:} Three bias-free linear projections map the sparse history channels into dense latent vectors: $h_{\text{pos}} = W_{\text{pos}}\tilde{x}_u^{\text{pos}} \in \mathbb{R}^{512}$ and $h_{\text{neu}}, h_{\text{dis}} \in \mathbb{R}^{256}$. In addition, HAR-TT derives a real-time genre preference profile $g_{\text{aff}}(u) \in \mathbb{R}^{18}$ by pooling the $L_2$-normalized multi-hot genre matrix $G_{\text{item}} \in \mathbb{R}^{|\mathcal{I}| \times 18}$ with $\tilde{x}_u^{\text{pos}}$, and embeds only the three informative demographic attributes identified in Section~\ref{subsec:eda_metadata} (\texttt{gender} dim 8, \texttt{age} dim 16, \texttt{occupation} dim 16; omitting high-cardinality noisy \texttt{zip}):
+    \begin{align}
+    g_{\text{aff}}(u) &= \operatorname{Normalize}_{L_2}\!\big(\tilde{x}_u^{\text{pos}} G_{\text{item}}\big) \in \mathbb{R}^{18}, \\
+    \text{demo}(u) &= \big[\, e_{\text{gen}}(u) \,\|\, e_{\text{age}}(u) \,\|\, e_{\text{occ}}(u) \,\big] \in \mathbb{R}^{40}.
+    \end{align}
+    Concatenating all signals yields $z_u = [h_{\text{pos}} \,\|\, h_{\text{neu}} \,\|\, h_{\text{dis}} \,\|\, g_{\text{aff}}(u) \,\|\, \text{demo}(u)] \in \mathbb{R}^{1082}$. A two-layer MLP ($1082 \to 512 \to \text{GELU} \to \text{LayerNorm} \to \text{Dropout}(0.2) \to 512$) computes a nonlinear refinement added residually to the positive collaborative anchor $h_{\text{pos}}$:
+    \begin{equation}
+    u_{\text{vec}} = \operatorname{LayerNorm}\Big(\operatorname{UserMLP}(z_u) + h_{\text{pos}}\Big) \in \mathbb{R}^{512}.
+    \end{equation}
+    The residual shortcut anchors the user embedding in collaborative preference space so neutral, dislike, and demographic features act as controlled adjustments rather than destabilizing optimization.
+\end{enumerate}
+
+\subsubsection{Residual Hybrid Item Tower and Decoupled Scoring}
+To break exact metadata collisions among popular items while generalizing to Cold/Tail items with sparse histories, the Item Tower fuses an item-ID branch with a continuous/categorical content branch. Each item $i$ constructs a 35-dimensional metadata input vector $\phi_{\text{item}}(i)$ by concatenating its $L_2$-normalized 18-genre vector, standardized release year $(y_i - 1986)/14 \in \mathbb{R}$, and a 16-dimensional learned embedding of its release decade (7 buckets: $<1950$, 1950s--1990s, 2000).
+
+A content encoder ($35 \to 128 \to \text{GELU} \to \text{LayerNorm} \to \text{Dropout}(0.1) \to 512$) produces a semantic embedding, while an embedding table provides an ID vector $e_i \in \mathbb{R}^{512}$. During training, \textbf{row-wise ID dropout} ($\operatorname{IDDrop}(e_i)$ with probability $p_{\text{id}} = 0.10$ and inverted scaling $1/(1-p_{\text{id}})$) zeros out the entire ID vector for 10\% of items per pass, forcing the content MLP to produce standalone item representations on its own:
+\begin{equation}
+v_i = \operatorname{LayerNorm}\Big(\operatorname{ItemContentMLP}\big(\phi_{\text{item}}(i)\big) + \operatorname{IDDrop}(e_i)\Big) \in \mathbb{R}^{512}.
+\end{equation}
+Similarly, a hybrid scalar item bias captures both movie-specific popularity and era/genre quality effects (such as survivorship bias in classic decades):
+\begin{equation}
+b_i = b_i^{\text{id}} + \operatorname{ItemBiasMLP}\big(\phi_{\text{item}}(i)\big) \in \mathbb{R},
+\end{equation}
+where $\operatorname{ItemBiasMLP}$ is a $35 \to 32 \to \text{GELU} \to 1$ network. Scoring remains a pure augmented inner product compatible with standard 513-dimensional MIPS indexing:
+\begin{equation}
+s(u, i) = u_{\text{vec}}^\top v_i + b_i = [u_{\text{vec}},\, 1]^\top [v_i,\, b_i].
+\end{equation}
+
+\subsubsection{User-Centric Masked Denoising Objective and Dislike Margin}
+To prevent Power-user gradient dominance and eliminate random-batch false-negative collisions, HAR-TT adopts a user-centric masked multinomial denoising objective inspired by multinomial collaborative filtering~\cite{liang2018variational}:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{User-Centric Mini-Batching and Full-Catalog Softmax:} Each training mini-batch samples $B_u = 256$ distinct active users (having $|\mathcal{I}_u^+| \ge 2$ positive items) rather than individual $(u, i)$ pairs, assigning equal loss weight per user regardless of activity volume. Logits $s(u, k)$ are evaluated over all $|\mathcal{I}| = 3{,}706$ catalog items simultaneously, removing false-negative sampling collisions altogether.
+    \item \textbf{Masked Denoising Reconstruction:} On each forward pass, let $\mathcal{K}_u \subseteq \mathcal{I}_u^+$ denote the subset of positive items retained in the masked input $x_u^{\text{pos}}$ after input dropout ($p_{\text{drop}}=0.5$), and let $\mathcal{D}_u = \mathcal{I}_u^+ \setminus \mathcal{K}_u$ denote the dropped positives held out as reconstruction targets (draws with $\mathcal{D}_u = \emptyset$ are skipped). Target weights over $\mathcal{I}_u^+$ use $y_{uj}^{\text{raw}} = w_r^{\text{tgt}}\exp(-\beta(1 - t_{uj}))$ with $\beta = 1.0$ ($w_r^{\text{tgt}} = 1.15$ for $r_{uj}=5$, $1.0$ for $r_{uj}=4$) and are renormalized solely across dropped positives:
+    \begin{equation}
+    \tilde{y}_{uj}^{\text{drop}} = \frac{y_{uj}^{\text{raw}}}{\sum_{j' \in \mathcal{D}_u} y_{uj'}^{\text{raw}}}, \qquad j \in \mathcal{D}_u.
+    \end{equation}
+    Retained input items $k \in \mathcal{K}_u$ are masked out of the softmax denominator ($s(u,k) \leftarrow -\infty$) so the model cannot reconstruct inputs trivially and must infer missing interests from partial evidence.
+    \item \textbf{Explicit Dislike Margin:} For items disliked by user $u$ ($r_{uk} \le 2$), a positive logit offset $m_{\text{dis}} = 0.3$ is added during training before softmax normalization:
+    \begin{equation}
+    \mathcal{L}_{\text{HAR-TT}}(u) = -\sum_{j \in \mathcal{D}_u} \tilde{y}_{uj}^{\text{drop}} \log \frac{\exp\!\big(s(u, j)\big)}{\sum_{k \notin \mathcal{K}_u} \exp\!\big(s(u, k) + m_{\text{dis}}\,\mathbb{I}(r_{uk} \le 2)\big)}.
+    \end{equation}
+    Because disliked items never belong to $\mathcal{D}_u$, inflating their training logits by $+m_{\text{dis}}$ increases their softmax penalty gradient, pushing their true inference scores $s(u, k)$ lower relative to neutral unrated items.
+\end{itemize}
+
+\subsubsection{Optimization, Inference Workflow, and Architecture Summary}
+Training uses \texttt{AdamW} ($\text{lr}=1.5\times 10^{-3}$, weight decay $10^{-4}$), cosine learning-rate annealing over $T_{\max}=80$ epochs ($\eta_{\min} = 0.05 \times \text{lr}$), and gradient-norm clipping at $2.0$. Early stopping monitors Validation \texttt{NDCG@20} ($\text{patience}=12$) on the Train (80\%) split to identify \texttt{best\_epoch}; the model is then refit from scratch on Train+Val (90\%) for \texttt{best\_epoch} steps across three random seeds ($\{42, 123, 2024\}$). At inference time, input dropout and ID dropout are disabled ($p_{\text{drop}}=0$, $p_{\text{id}}=0$), all item embeddings $(v_i, b_i)$ are computed once, each user's complete historical channels produce $u_{\text{vec}}$, and unseen items are ranked by $s(u, i) = u_{\text{vec}}^\top v_i + b_i$. Table~\ref{tab:hartt_arch} summarizes the architectural specifications.
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.22}
+\caption{Summary of HAR-TT components, dimensionality, and training hyperparameters on MovieLens 1M.}
+\label{tab:hartt_arch}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Module / Component} & \textbf{Dimensions / Architecture} & \textbf{Key Hyperparameters} \\
+\midrule
+User History Channels & $x_u^{\text{pos}}, x_u^{\text{neu}}, x_u^{\text{dis}} \in \mathbb{R}^{3706} \to (512, 256, 256)$ & $\gamma = 1.5$, $r{=}5$ boost $1.2\times$, $p_{\text{drop}} = 0.5$ \\
+User Dynamic \& Side Inputs & $g_{\text{aff}} \in \mathbb{R}^{18}$, gender(8), age(16), occ(16) & $L_2$-normalized; zip omitted \\
+User Fusion Residual MLP & $1082 \to 512 \to 512$ (GELU, LN, Drop, $+ h_{\text{pos}}$) & Dropout $0.2$, output LayerNorm \\
+Item Hybrid Representation & $\phi_{\text{item}} \in \mathbb{R}^{35} \to 128 \to 512$ ($+ \operatorname{IDDrop}(e_i)$) & Decade emb(16), $p_{\text{id}} = 0.10$, BiasMLP($35 \to 32 \to 1$) \\
+Masked Denoising Loss & User batch $B_u=256$, full-catalog softmax ($3706$) & Target $\beta=1.0$, $r{=}5$ boost $1.15\times$, $m_{\text{dis}} = 0.3$ \\
+Optimization & AdamW + CosineAnnealingLR & $\text{lr}=1.5\times 10^{-3}$, wd $10^{-4}$, grad clip $2.0$, $T_{\max}=80$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

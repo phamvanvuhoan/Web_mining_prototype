@@ -1,0 +1,19 @@
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+\subsection{Summary of Main Findings}
+\todo{Summarize the primary empirical conclusions once all four models' results are populated in Section~\ref{sec:results}, contrasting overall ranking accuracy (NDCG@10/20, MAP@10) against retrieval breadth (Recall@20, Coverage@10, TailRec@10, AvgPop@10) and linking outcomes directly back to the MovieLens 1M properties analyzed in Section~\ref{sec:eda}.}
+
+\subsection{Practical Guidelines for Model Selection}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Dense, Fixed Small-to-Medium Catalogs Focused on Head Precision:} \todo{Specify when linear full-rank or graph CF models are preferable.}
+    \item \textbf{Large or Dynamic Catalogs Requiring Fairness, Coverage, and Real-Time Retrieval:} \todo{Specify when decoupled hybrid two-tower architectures with ANN/MIPS serving, recency weighting, and multi-rating signals are preferable.}
+    \item \textbf{Clean Sessionized Interaction Streams:} \todo{Specify when sequential attention models excel relative to datasets with heavy timestamp ties.}
+\end{itemize}
+
+\subsection{Limitations and Future Directions}
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Two-Stage Retrieval and Reranking:} Combining a high-coverage dual-encoder retrieval stage (such as HAR-TT) with a high-precision full-rank or cross-feature reranker offers a promising path to preserve long-tail diversity while matching top-rank precision on Power users.
+    \item \textbf{Scaling to Larger and Sparser Benchmarks:} Extending this unified protocol to datasets with orders-of-magnitude larger item spaces (e.g., MovieLens 20M or e-commerce catalogs) will further evaluate scalability where $O(|\mathcal{I}|^2)$ closed-form matrices become infeasible.
+    \item \textbf{Richer Content Representations:} Augmenting categorical genres and release years with pretrained textual or multimodal embeddings from movie titles and synopses can further strengthen cold-start generalization.
+\end{enumerate}

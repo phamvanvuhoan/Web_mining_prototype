@@ -1,0 +1,47 @@
+\section{Introduction and Problem Statement}
+\label{sec:intro}
+
+\subsection{Background and Motivation}
+Recommender systems play a central role in modern digital media platforms by mitigating information overload and personalizing content discovery. Over the past decade, Top-$K$ recommendation research has evolved across distinct modeling paradigms, each emphasizing different structural properties of user--item interaction data: linear full-rank item--item autoencoders (\textbf{EASE}~\cite{steck2019ease}), bipartite graph neural message passing (\textbf{LightGCN}~\cite{he2020lightgcn}), causal self-attention over chronological interaction sequences (\textbf{SASRec}~\cite{kang2018sasrec}), and decoupled dual-encoder retrieval architectures incorporating side metadata and multi-rating history (\textbf{HAR-TT}, a hybrid two-tower formulation).
+
+Because each family exploits different inductive biases---global item co-occurrence, multi-hop graph connectivity, sequential order, or user/item attributes alongside rating polarity---benchmarks conducted under inconsistent data splits or divergent negative-sampling protocols often yield misleading conclusions~\cite{dacrema2019really}. Evaluating all four paradigms under a \textbf{single leakage-free temporal split}, identical implicit-feedback target definitions, and a unified suite of both ranking-accuracy and beyond-accuracy metrics enables a rigorous, fair comparison of their respective strengths, limitations, and deployment trade-offs.
+
+\subsection{Problem Formulation}
+Let $\mathcal{U}$ denote the set of users and $\mathcal{I}$ the set of items (movies). Historical interaction logs consist of quadruples $(u, i, r_{ui}, t_{ui})$, where $u \in \mathcal{U}$, $i \in \mathcal{I}$, $r_{ui} \in \{1,2,3,4,5\}$ is an explicit integer rating, and $t_{ui} \in \mathbb{Z}^+$ is a Unix timestamp in seconds.
+
+Following standard practice for Top-$K$ implicit-feedback recommendation, positive target interactions are defined by thresholding explicit ratings at $r_{ui} \ge 4$, yielding binary relevance labels $y_{ui} = \mathbb{I}(r_{ui} \ge 4)$. For each user $u$, let $\mathcal{I}_u^{\text{seen}}$ denote the full set of movies previously rated by $u$ in the available history (Train or Train+Val), regardless of rating value, and let $\mathcal{I}_u^{\text{test},+}$ denote the held-out future positive items ($r_{ui} \ge 4$) in the Test split. Given a model scoring function $s(u, i)$, the goal is to generate an ordered Top-$K$ recommendation list
+\begin{equation}
+\hat{\mathcal{R}}_K(u) = \operatorname*{arg\,top\text{-}K}_{i \in \mathcal{I} \setminus \mathcal{I}_u^{\text{seen}}} s(u, i), \qquad K \in \{10, 20\},
+\end{equation}
+that maximizes retrieval accuracy and ranking quality over $\mathcal{I}_u^{\text{test},+}$ while balancing catalog coverage and long-tail fairness.
+
+\subsection{Dataset: MovieLens 1M}
+All experiments are conducted on the benchmark \textbf{MovieLens 1M} dataset~\cite{harper2015movielens}, comprising three relational tables linked by \texttt{userId} and \texttt{movieId}:
+\begin{itemize}[leftmargin=1.5em]
+    \item \texttt{ratings.dat}: \textbf{1,000,209} explicit ratings from \textbf{6,040} users across \textbf{3,706} rated movies, stored as \texttt{(userId, movieId, rating, timestamp)}.
+    \item \texttt{movies.dat}: Catalog metadata for \textbf{3,883} movies (including 177 movies without ratings in \texttt{ratings.dat}), providing titles with release years and multi-label assignments across 18 genres.
+    \item \texttt{users.dat}: Demographic attributes for all \textbf{6,040} users, containing \texttt{gender}, \texttt{age} (7 buckets), \texttt{occupation} (21 categories), and 5-digit/extended \texttt{zip} codes.
+\end{itemize}
+
+\begin{table}[tbp]
+\centering
+\small
+\caption{Summary statistics of the MovieLens 1M dataset.}
+\label{tab:ml1m_overview}
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Dataset Characteristic} & \textbf{Measured Value} \\
+\midrule
+Users (\texttt{users.dat} / \texttt{ratings.dat}) & 6,040 / 6,040 \\
+Movies (\texttt{movies.dat} / rated in \texttt{ratings.dat}) & 3,883 / 3,706 (177 unrated) \\
+Total interactions & 1,000,209 \\
+Interaction matrix sparsity / density & 95.5316\% / 4.4684\% \\
+Collection time span & 2000-04-25 to 2003-02-28 (1,038 days) \\
+Rating scale & Integer 1--5 ($\mu = 3.5816$, median $= 4.0$, $\sigma = 1.1171$) \\
+Ratings per user & Mean 165.60, median 96.0, min 20, max 2,314 \\
+Ratings per rated movie & Mean 269.89, median 123.5, min 1, max 3,428 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This study evaluates four peer recommendation methods on MovieLens 1M---\textbf{EASE}, \textbf{LightGCN}, \textbf{SASRec}, and \textbf{HAR-TT}---under the unified protocol established in Section~\ref{sec:results}.
