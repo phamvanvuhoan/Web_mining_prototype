@@ -2,12 +2,12 @@
 \label{sec:conclusion}
 
 \subsection{Summary of Main Findings}
-\todo{Summarize the primary empirical conclusions once all four models' results are populated in Section~\ref{sec:results}, contrasting overall ranking accuracy (NDCG@10/20, MAP@10) against retrieval breadth (Recall@20, Coverage@10, TailRec@10, AvgPop@10) and linking outcomes directly back to the MovieLens 1M properties analyzed in Section~\ref{sec:eda}.}
+\todo{Summarize the primary empirical conclusions once all four models' results are populated in Section~\ref{sec:results}, contrasting overall ranking accuracy (NDCG@10/20, Recall@10/20, Hit@10, MAP@10) and Warm vs.\ Cold-Start generalization against retrieval breadth (Coverage@10, TailRec@10, AvgPop@10), linking outcomes directly back to the MovieLens 1M properties analyzed in Section~\ref{sec:eda}.}
 
 \subsection{Practical Guidelines for Model Selection}
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Dense, Fixed Small-to-Medium Catalogs Focused on Head Precision:} \todo{Specify when linear full-rank or graph CF models are preferable.}
-    \item \textbf{Large or Dynamic Catalogs Requiring Fairness, Coverage, and Real-Time Retrieval:} \todo{Specify when decoupled hybrid two-tower architectures with ANN/MIPS serving, recency weighting, and multi-rating signals are preferable.}
+    \item \textbf{Large or Dynamic Catalogs Requiring Cold-Start Generalization, Fairness, and Real-Time Retrieval:} \todo{Specify when decoupled hybrid two-tower architectures with ANN/MIPS serving, multi-rating history channels, and inductive side features are preferable.}
     \item \textbf{Clean Sessionized Interaction Streams:} \todo{Specify when sequential attention models excel relative to datasets with heavy timestamp ties.}
 \end{itemize}
 
